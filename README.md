@@ -19,7 +19,7 @@ While the browser's device chooser is open, the page is dimmed and an animated a
 The page reads the firmware list from:
 
 ```
-https://indexer.flipper.net.flipp.dev/flipper-one/directory.json
+https://update.flipper.net.flipp.dev/flipper-one/directory.json
 ```
 
 Files are downloaded from `cdn-update.flipper.net.flipp.dev`. When the directory gives a SHA-256 for a file, the page checks it.
@@ -33,13 +33,13 @@ The footer shows the selected release and the installer build.
 
 ### The update servers must allow the page to read them
 
-`indexer.flipper.net.flipp.dev` and `cdn-update.flipper.net.flipp.dev` must send:
+`update.flipper.net.flipp.dev` and `cdn-update.flipper.net.flipp.dev` must send:
 
 ```
 Access-Control-Allow-Origin: *
 ```
 
-Without that header the browser doesn't let the page read the firmware list or the files: the footer shows "Firmware list unavailable: <host> sends no CORS header", and each step says so instead of opening the device chooser. Other failures (host unreachable, an HTTP error, a list that is not JSON) are told apart the same way, with the details in the log. The page has no backend to relay them, so this applies on `localhost` too. As of 20 December 2026, `cdn-update` sends the header and `indexer` doesn't yet.
+Without that header the browser doesn't let the page read the firmware list or the files: the footer shows "Firmware list unavailable: <host> sends no CORS header", and each step says so instead of opening the device chooser. Other failures (host unreachable, an HTTP error, a list that is not JSON) are told apart the same way, with the details in the log. The page has no backend to relay them, so this applies on `localhost` too. As of 20 December 2026, both send it. (`indexer.flipper.net.flipp.dev` serves the same list without the header, so the page doesn't use it.)
 
 ## URL parameters for testing
 
@@ -101,7 +101,6 @@ When a command fails, the page reads the boot ROM's status with `GET_COMMAND_STA
 
 ## Still to do
 
-- `indexer.flipper.net.flipp.dev` needs `Access-Control-Allow-Origin: *` (see above). Until then the hosted page can't load the firmware list.
 - `mcu-recovery-uf2` should reach the release channel.
 - Steps 2 and 3 have placeholder pictures.
 - Step 1 hasn't been tested on a device with the recovery image from the firmware list, and step 2 hasn't been tested with the nightly installer.

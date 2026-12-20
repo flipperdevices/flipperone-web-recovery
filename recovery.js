@@ -3,7 +3,7 @@ import { PicobootDevice, MCU_BOOTLOADERS, MCU_SERIAL, parseUF2 } from './picoboo
 
 // Firmware index (update server). ?directory=<url> overrides it for testing.
 const DIRECTORY_URL = new URLSearchParams(location.search).get('directory')
-  || 'https://indexer.flipper.net.flipp.dev/flipper-one/directory.json';
+  || 'https://update.flipper.net.flipp.dev/flipper-one/directory.json';
 const BOARD = 'flipper-one';
 const MASKROM = { vendorId: 0x2207, productId: 0x350e };
 
