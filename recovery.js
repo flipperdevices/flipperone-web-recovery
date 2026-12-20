@@ -13,7 +13,6 @@ const tabs = [...document.querySelectorAll('.tab')];
 
 // ------------------------------------------------------------------ log
 
-const DEV_LOG = ['localhost', '127.0.0.1'].includes(location.hostname);
 function log(msg, cls) {
   const line = document.createElement('div');
   if (cls) line.className = cls;
@@ -21,7 +20,6 @@ function log(msg, cls) {
   $('log').append(line);
   $('log').scrollTop = $('log').scrollHeight;
   (cls === 'err' ? console.error : console.log)('[recovery]', msg);
-  if (DEV_LOG) fetch('/log', { method: 'POST', body: line.textContent }).catch(() => {});
 }
 const fmtBytes = (n) => {
   if (n < 1024) return `${n} B`;
@@ -29,12 +27,6 @@ const fmtBytes = (n) => {
   let i = -1;
   do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
   return `${n.toFixed(n < 10 ? 2 : 1)} ${u[i]}`;
-};
-// The update servers send no CORS headers yet, so on localhost dev-server.mjs relays them.
-const PROXIED = ['indexer.flipper.net.flipp.dev', 'cdn-update.flipper.net.flipp.dev'];
-const src = (u) => {
-  const url = new URL(u, location.href);
-  return DEV_LOG && PROXIED.includes(url.hostname) ? `/cors/${url.hostname}${url.pathname}` : url.href;
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -111,7 +103,7 @@ const fileCache = new Map();
 
 async function loadDirectory() {
   try {
-    const r = await fetch(src(DIRECTORY_URL), { cache: 'no-cache' });
+    const r = await fetch(DIRECTORY_URL, { cache: 'no-cache' });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     directory = await r.json();
   } catch (e) {
@@ -151,7 +143,7 @@ function findFile(type, target) {
 function fetchFile(file, onProgress) {
   if (fileCache.has(file.url)) return fileCache.get(file.url);
   const p = (async () => {
-    const r = await fetch(src(file.url));
+    const r = await fetch(new URL(file.url, DIRECTORY_URL));
     if (!r.ok) throw new Error(`Download failed: HTTP ${r.status} for ${file.url}`);
     const total = Number(r.headers.get('content-length')) || 0;
     const reader = r.body.getReader();
@@ -319,7 +311,7 @@ async function findAvailable(channelId, type, target) {
     const file = version.files.find((x) => x.type === type && x.target === target);
     if (!file) continue;
     try {
-      const r = await fetch(src(file.url), { method: 'HEAD' });
+      const r = await fetch(new URL(file.url, DIRECTORY_URL), { method: 'HEAD' });
       // A missing file comes back as the bucket's HTML listing page, sometimes with 200.
       if (r.ok && !(r.headers.get('content-type') || '').startsWith('text/html')) return { file, version };
     } catch { /* try the next build */ }
@@ -403,7 +395,7 @@ async function updateBundleLink() {
   a.textContent = `Download Flipper OS ${release.version.version}`;
   $('bundle-meta').textContent = f.url.split('/').pop();
   try {
-    const r = await fetch(src(f.url), { method: 'HEAD' });
+    const r = await fetch(new URL(f.url, DIRECTORY_URL), { method: 'HEAD' });
     const len = Number(r.headers.get('content-length'));
     const type = r.headers.get('content-type') || '';
     if (!r.ok || type.startsWith('text/html')) $('bundle-meta').textContent = 'not available on the server, try another channel';

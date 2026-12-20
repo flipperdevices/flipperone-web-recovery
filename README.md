@@ -39,37 +39,30 @@ The footer shows the selected release and the installer build.
 Access-Control-Allow-Origin: *
 ```
 
-Without that header, a page hosted anywhere else can't read the firmware list or the files: the page shows "Firmware list unavailable" and no step works. The old update host sent the header; the new ones don't yet (checked December 2026). On `localhost`, the dev server relays the two hosts, so development works without it.
+Without that header the browser doesn't let the page read the firmware list or the files: the page shows "Firmware list unavailable" and no step works. The page has no backend to relay them, so this applies on `localhost` too. As of 20 December 2026, `cdn-update` sends the header and `indexer` doesn't yet.
 
 ## URL parameters for testing
 
 | Parameter | Effect |
 |---|---|
 | `?directory=<url>` | Use another firmware list. |
-| `?mcu=<url>` | Flash this UF2 in step 1 instead of the one from the firmware list. It can be relative, for example a UF2 you put next to the page while testing. It must still be a recovery image with a partition table. |
+| `?mcu=<url>` | Flash this UF2 in step 1 instead of the one from the firmware list. A relative URL is resolved against the page. It must still be a recovery image with a partition table. |
 
 ## Running it locally
 
+The page is static files with no backend. Serve the folder with any static server, for example:
+
 ```bash
-node dev-server.mjs
+python3 -m http.server 8765
 ```
 
-Then open http://localhost:8765. It needs Node 18 or newer and no packages.
+Then open http://localhost:8765. The browser counts `localhost` as a secure context, so WebUSB works there.
 
-The dev server:
-- serves this folder,
-- relays `/cors/indexer.flipper.net.flipp.dev/…` and `/cors/cdn-update.flipper.net.flipp.dev/…` to the update servers. On `localhost` the page sends its requests through the relay.
-- appends the page's log lines to `dev-log.txt`, so a session can be followed from a terminal.
-
-The page's own log is behind the list button in the footer.
+The page's log is behind the list button in the footer.
 
 ## Publishing
 
-```bash
-./build-dist.sh
-```
-
-This copies the files to host into `dist/` and zips them into `web-recovery.zip`. Serve `dist/` over https as plain static files; no server code is needed. The page is meant as a standalone page linked from the docs, not embedded in an iframe: WebUSB in an iframe needs `allow="usb; serial"` from the embedding site.
+The repository is the site: GitHub Pages serves it from the root of `main` (Settings → Pages → Deploy from a branch → `main`, `/ (root)`), at https://flipperdevices.github.io/flipperone-web-recovery/. The page uses relative paths only, so it works from that subfolder. The page is meant as a standalone page linked from the docs, not embedded in an iframe: WebUSB in an iframe needs `allow="usb; serial"` from the embedding site.
 
 ## Files
 
@@ -79,14 +72,8 @@ This copies the files to host into `dist/` and zips them into `web-recovery.zip`
 | `picoboot.js` | RP2350 PICOBOOT over WebUSB (erase, write, read back, reboot), UF2 parser, MCU USB IDs |
 | `rockusb.js` | Rockchip MaskROM over WebUSB: loader (LDR) parser and upload |
 | `assets/` | Pictures of entering the MCU bootloader and of the USB-C 1 port |
-| `dev-server.mjs` | Local server and relay (see above) |
-| `build-dist.sh` | Builds `dist/` and `web-recovery.zip` |
-| `advanced.html`, `advanced.js` | The earlier prototype: a rockusb tool for the custom recovery U-Boot, with storage reads and writes. It looks for its loader at `loaders/flipper-one-recovery-loader.bin`, which is not in the repository: pick one with "or use another loader". |
-| `docs/rockusb-ufs-extensions.md` | Spec for UFS extensions to the custom U-Boot. That work was cancelled. |
 
-`dist/`, `web-recovery.zip` and `dev-log.txt` are generated and ignored.
-
-The repository holds no firmware: the page downloads every loader, UF2 and bundle from the update server. `.gitignore` keeps `*.bin`, `*.uf2`, `loaders/` and `mcu/` out, for local copies kept while testing.
+The repository holds no firmware: the page downloads every loader, UF2 and bundle from the update server each time it is used. `.gitignore` keeps `*.bin` and `*.uf2` out.
 
 ## How the MCU flash works
 
@@ -114,7 +101,7 @@ When a command fails, the page reads the boot ROM's status with `GET_COMMAND_STA
 
 ## Still to do
 
-- The update servers need `Access-Control-Allow-Origin` (see above).
+- `indexer.flipper.net.flipp.dev` needs `Access-Control-Allow-Origin: *` (see above). Until then the hosted page can't load the firmware list.
 - `mcu-recovery-uf2` should reach the release channel.
 - Steps 2 and 3 have placeholder pictures.
 - Step 1 hasn't been tested on a device with the recovery image from the firmware list, and step 2 hasn't been tested with the nightly installer.

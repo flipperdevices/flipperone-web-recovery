@@ -1,11 +1,6 @@
-dev-log.txt
-.claude/
-dist/
-web-recovery.zip
 .DS_Store
+.claude/
 
 # No firmware in the repository: every binary comes from the update server.
 *.bin
 *.uf2
-loaders/
-mcu/
