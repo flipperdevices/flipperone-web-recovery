@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flipper One Recovery (advanced)</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --text: #1b1b1a; --muted: #6b6b66; --line: #e2e2dc;
+    --accent: #ff8200; --accent-text: #ffffff; --ok: #1f8a4c; --err: #c4321f; --log-bg: #fbfbf9;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141413; --panel: #1d1d1b; --text: #ececea; --muted: #9a9a93; --line: #2f2f2c;
+      --accent: #ff8a1a; --accent-text: #141413; --ok: #4cc27f; --err: #ff6b57; --log-bg: #171716;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 24px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .warn { border: 1px solid var(--err); color: var(--err); border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; display: none; }
+  .step { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 12px; }
+  .step[data-state="locked"] { opacity: .5; }
+  .step[data-state="locked"] button, .step[data-state="locked"] input { pointer-events: none; }
+  .step-head { display: flex; align-items: center; gap: 10px; }
+  .num { width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--line); display: grid; place-items: center;
+    font-size: 12px; font-weight: 600; color: var(--muted); flex: none; }
+  .step[data-state="active"] .num { border-color: var(--accent); color: var(--accent); }
+  .step[data-state="done"] .num { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .step[data-state="done"] .num::after { content: "✓"; }
+  .step[data-state="done"] .num span { display: none; }
+  .step h2 { font-size: 15px; margin: 0; flex: 1; }
+  .status { color: var(--muted); font-size: 13px; font-family: var(--mono); text-align: right; }
+  .body { margin: 12px 0 0 34px; }
+  .body p { margin: 0 0 10px; color: var(--muted); font-size: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { font: inherit; font-size: 14px; border-radius: 8px; padding: 7px 14px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  input[type=file] { font: inherit; font-size: 13px; max-width: 100%; }
+  select { font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+  label.chk { font-size: 13px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; font-size: 13px; margin: 0 0 10px; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+  .bar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin: 12px 0 6px; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .bar.done > div { background: var(--ok); }
+  .meta { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-family: var(--mono); color: var(--muted); flex-wrap: wrap; }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+  #log { background: var(--log-bg); border: 1px solid var(--line); border-radius: 10px; font: 12px/1.5 var(--mono);
+    padding: 10px 12px; height: 220px; overflow: auto; white-space: pre-wrap; margin-top: 8px; }
+  #log .err { color: var(--err); } #log .ok { color: var(--ok); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Flipper One Recovery</h1>
+  <p class="sub">Reflash the whole UFS storage over USB from the browser, starting from Rockchip Maskrom mode.</p>
+  <div class="warn" id="nousb">This browser has no WebUSB. Use Chrome, Edge or another Chromium-based browser, on https or localhost.</div>
+
+  <section class="step" id="s1" data-state="active">
+    <div class="step-head"><div class="num"><span>1</span></div><h2>Connect device in Maskrom mode</h2><div class="status" id="s1-status"></div></div>
+    <div class="body">
+      <p>Put Flipper One into Maskrom mode and plug it into this computer, then click Connect. Chrome lists it as <b>“Unknown device from Fuzhou Rockchip Electronics Company”</b>; select it.</p>
+      <div class="row"><button class="primary" id="btn-connect">Connect</button></div>
+    </div>
+  </section>
+
+  <section class="step" id="s2" data-state="locked">
+    <div class="step-head"><div class="num"><span>2</span></div><h2>Download boot</h2><div class="status" id="s2-status"></div></div>
+    <div class="body">
+      <p>Uploads the DDR init and the Flipper One recovery loader (U-Boot) into the SoC's RAM. Nothing is written to storage yet.</p>
+      <dl class="kv" id="loader-info"></dl>
+      <div class="row">
+        <button class="primary" id="btn-boot">Download boot</button>
+        <label class="chk">or use another loader <input type="file" id="loader-file" accept=".bin"></label>
+      </div>
+      <div class="bar" id="boot-bar"><div></div></div>
+    </div>
+  </section>
+
+  <section class="step" id="s3" data-state="locked">
+    <div class="step-head"><div class="num"><span>3</span></div><h2>Connect to loader</h2><div class="status" id="s3-status"></div></div>
+    <div class="body">
+      <p id="s3-hint">The device restarts as the loader. The first time, click Reconnect and select <b>“Flipper One Recovery”</b> (<b>“USB download gadget”</b> with the Rockchip usbplug loader). After that the browser remembers it and connects automatically.</p>
+      <div class="row">
+        <button class="primary" id="btn-reconnect">Reconnect</button>
+        <label class="chk">Storage <select id="opt-storage" disabled><option value="ufs" selected>UFS</option><option value="sd">SD card</option></select></label>
+      </div>
+      <dl class="kv" id="dev-info" style="margin-top:10px"></dl>
+    </div>
+  </section>
+
+  <section class="step" id="s4" data-state="locked">
+    <div class="step-head"><div class="num"><span>4</span></div><h2>Flash image to <span class="tgt">UFS</span></h2><div class="status" id="s4-status"></div></div>
+    <div class="body">
+      <p>Pick a full-disk image (.img, or .img.gz). It is written from sector 0 and overwrites everything on the selected storage.</p>
+      <div class="row"><input type="file" id="image-file" accept=".img,.bin,.raw,.gz"></div>
+      <dl class="kv" id="image-info" style="margin-top:10px"></dl>
+      <div class="row">
+        <button class="primary" id="btn-flash" disabled>Flash</button>
+        <button id="btn-abort" disabled>Abort</button>
+        <label class="chk"><input type="checkbox" id="opt-verify"> Verify after writing</label>
+        <label class="chk"><input type="checkbox" id="opt-reset" checked> Reboot when done</label>
+        <label class="chk">Chunk <select id="opt-chunk">
+          <option value="128">64 KiB</option><option value="512">256 KiB</option>
+          <option value="2048">1 MiB</option><option value="8192">4 MiB</option><option value="32768" selected>16 MiB</option>
+        </select></label>
+      </div>
+      <div class="bar" id="flash-bar"><div></div></div>
+      <div class="meta"><span id="flash-left"></span><span id="flash-right"></span></div>
+    </div>
+  </section>
+
+  <section class="step" id="s-ufs" data-state="locked">
+    <div class="step-head"><div class="num"><span>⋯</span></div><h2>Back up or erase <span class="tgt">UFS</span></h2><div class="status" id="s-ufs-status"></div></div>
+    <div class="body">
+      <p>Back up saves the storage contents to a raw .img file on this computer. You can flash that file back in step 4. Erase discards every block. An erased UFS boots into Maskrom until it is flashed again.</p>
+      <div class="row">
+        <button id="btn-backup">Back up to file…</button>
+        <label class="chk"><input type="checkbox" id="opt-used" checked> Only up to the last partition</label>
+        <button id="btn-erase">Erase…</button>
+        <button id="btn-abort-ufs" disabled>Abort</button>
+      </div>
+      <div class="bar" id="ufs-bar"><div></div></div>
+      <div class="meta"><span id="ufs-left"></span><span id="ufs-right"></span></div>
+    </div>
+  </section>
+
+  <details>
+    <summary>Tools and log</summary>
+    <div class="row" style="margin-top:10px">
+      <button data-tool="info">Device info</button>
+      <button data-tool="read0">Read sector 0</button>
+      <button data-tool="reset">Reboot</button>
+      <button data-tool="maskrom">Reboot to Maskrom</button>
+      <button data-tool="skip">Device already in loader mode</button>
+    </div>
+    <div id="log" role="log" aria-live="polite"></div>
+  </details>
+</main>
+<script type="module" src="advanced.js"></script>
+</body>
+</html>

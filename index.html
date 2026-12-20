@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flipper One Web Recovery</title>
+<link rel="stylesheet" href="recovery.css">
+</head>
+<body>
+<main class="page">
+  <div class="f1r" id="f1r">
+    <nav class="tabs" role="tablist" aria-label="Recovery steps">
+      <button class="tab" role="tab" data-step="0" aria-selected="true">
+        <span class="tab-step">Step 1</span><span class="tab-name">MCU Recovery</span><span class="tab-mark" aria-hidden="true"></span>
+      </button>
+      <button class="tab" role="tab" data-step="1" aria-selected="false">
+        <span class="tab-step">Step 2</span><span class="tab-name">MaskROM Loader</span><span class="tab-mark" aria-hidden="true"></span>
+      </button>
+      <button class="tab" role="tab" data-step="2" aria-selected="false">
+        <span class="tab-step">Step 3</span><span class="tab-name">Flipper OS Flasher</span><span class="tab-mark" aria-hidden="true"></span>
+      </button>
+    </nav>
+
+    <div class="stage">
+      <div class="unsupported" id="unsupported" hidden>
+        <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true"><circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" stroke-width="3"/><path d="M24 13v14M24 33v2" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>
+        <h2>Web Recovery is not supported in this browser</h2>
+        <p id="unsupported-why">It needs WebUSB and Web Serial, which only Chromium-based browsers on a computer have.</p>
+        <ul class="browsers">
+          <li><span class="b-icon" style="--c:#4285f4">C</span>Google Chrome</li>
+          <li><span class="b-icon" style="--c:#0c8ce9">E</span>Microsoft Edge</li>
+          <li><span class="b-icon" style="--c:#ff1b2d">O</span>Opera</li>
+          <li><span class="b-icon" style="--c:#fb542b">B</span>Brave</li>
+        </ul>
+      </div>
+
+      <div class="track" id="track">
+        <!-- ============================== Step 1 -->
+        <section class="panel" data-panel="0" aria-label="Step 1: MCU Recovery">
+          <div class="panel-grid">
+            <div class="copy">
+              <h2>MCU Recovery</h2>
+              <p>Restores the firmware of the RP2350 microcontroller that runs the screen, buttons and power. Its boot ROM receives the firmware over USB (UF2), so this works even when the MCU firmware is broken or missing. The partition table and firmware are written, and the MCU keeps its settings unless you choose to erase all of its flash.</p>
+              <ol class="howto">
+                <li>Connect Flipper One to this computer with the <b>USB-C 1</b> port.</li>
+                <li>Hold <b>Esc</b> and <b>Run</b>. Keep holding them, and hold <b>Left</b> and <b>Back</b> for 3 seconds.</li>
+                <li>Release all buttons. The screen goes dark and the Power LED turns purple.</li>
+              </ol>
+              <p class="looks">Looks for <b>Flipper One MCU Bootloader</b>. On the F0B0C1 prototype it is called <b>RP2350</b>.</p>
+              <details class="win"><summary>Windows</summary><p>No driver is needed on Windows 10 and 11. If Connect lists nothing, try another USB-C cable: some cables only charge.</p></details>
+            </div>
+            <figure class="media slides" id="mcu-slides">
+              <div class="frame">
+              <img src="assets/mcu-bootsel-step-1.png" alt="Step 1: press and keep holding Esc and Run" class="on">
+              <img src="assets/mcu-bootsel-step-2.png" alt="Step 2: hold Left and Back for 3 seconds, then release">
+              <img src="assets/mcu-bootsel-step-3.png" alt="Step 3: release Esc and Run">
+              </div>
+              <figcaption><span class="dots"><i class="on"></i><i></i><i></i></span></figcaption>
+            </figure>
+          </div>
+          <div class="action">
+            <label class="channel" id="channel-wrap" hidden>Update channel <select id="channel"></select></label>
+            <button class="connect" id="mcu-connect">Connect</button>
+            <div class="progress" id="mcu-progress" hidden><div class="bar"><i></i></div><div class="msg"></div></div>
+            <div class="error" id="mcu-error" role="alert" hidden></div>
+            <label class="opt">
+              <span class="opt-row"><input type="checkbox" id="mcu-full-erase"> <span class="opt-title">Erase MCU flash before writing</span></span>
+              <small><span>Erases all partitions, settings included. About 3 minutes.</span> <span>When off, only the firmware is rewritten.</span></small>
+            </label>
+          </div>
+          <div class="aux">
+            <button class="linkbtn" id="serial-connect">Connect to MCU serial port</button>
+            <div class="serial" id="serial-out" hidden></div>
+          </div>
+          <div class="complete" hidden>
+            <div class="check" aria-hidden="true"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-16"/></svg></div>
+            <h3>MCU Recovery Complete</h3>
+            <p class="done-sub" id="mcu-done-sub"></p>
+            <button class="next" data-goto="1">Move to Step 2 <span aria-hidden="true">→</span></button>
+            <button class="linkbtn" data-redo="0">Flash again</button>
+          </div>
+        </section>
+
+        <!-- ============================== Step 2 -->
+        <section class="panel" data-panel="1" aria-label="Step 2: MaskROM Loader">
+          <div class="panel-grid">
+            <div class="copy">
+              <h2>MaskROM Loader</h2>
+              <p>MaskROM is the RK3576 processor's built-in USB boot mode. It is stored in the chip itself and can't be erased. This step uploads the Flipper OS installer into the processor's memory and starts it. Nothing is written to storage yet.</p>
+              <ol class="howto">
+                <li>Keep Flipper One connected with the <b>USB-C 1</b> port.</li>
+                <li>On the MCU home screen, go to <b>Settings → MaskROM</b>.</li>
+              </ol>
+              <p class="looks">Looks for <b>Unknown device from Fuzhou Rockchip Electronics Company</b> (USB 2207:350e).</p>
+              <details class="win"><summary>Windows</summary><p>The browser can only reach the device through the WinUSB driver. Install it once with <a href="https://zadig.akeo.ie/" target="_blank" rel="noopener">Zadig</a>: Options → List All Devices, pick the 2207:350e device, choose WinUSB, then click Install Driver. If Rockchip's DriverAssistant was installed before, Zadig replaces its driver for this device.</p></details>
+            </div>
+            <figure class="media placeholder">
+              <svg viewBox="0 0 320 200" aria-hidden="true"><rect x="8" y="8" width="304" height="184" rx="14" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="6 6"/><path d="M128 84h64v40h-64z M140 96h40 M140 106h28" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              <figcaption>Picture or video: entering MaskROM</figcaption>
+            </figure>
+          </div>
+          <div class="action">
+            <button class="connect" id="mrom-connect">Connect</button>
+            <div class="progress" id="mrom-progress" hidden><div class="bar"><i></i></div><div class="msg"></div></div>
+            <div class="error" id="mrom-error" role="alert" hidden></div>
+          </div>
+          <div class="complete" hidden>
+            <div class="check" aria-hidden="true"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-16"/></svg></div>
+            <h3>MaskROM Loader Complete</h3>
+            <p class="done-sub">The installer is starting on Flipper One.</p>
+            <button class="next blink" data-goto="2">Move to Step 3 <span aria-hidden="true">→</span></button>
+            <button class="linkbtn" data-redo="1">Upload again</button>
+          </div>
+        </section>
+
+        <!-- ============================== Step 3 -->
+        <section class="panel" data-panel="2" aria-label="Step 3: Flipper OS Flasher">
+          <div class="panel-grid">
+            <div class="copy">
+              <h2>Flipper OS Flasher</h2>
+              <p>The installer now runs on Flipper One. It shows up on this computer as a USB network adapter and has its own install page. It erases the internal UFS storage and installs Flipper OS from the release file.</p>
+              <ol class="howto steps3">
+                <li><span>Download the Flipper OS release file.</span>
+                  <a class="btn" id="bundle-link" href="#" download>Download Flipper OS</a>
+                  <small id="bundle-meta"></small></li>
+                <li><span>When Flipper One's screen shows the installer, open its page.</span>
+                  <a class="btn primary" id="installer-open" href="http://192.168.241.1/" target="_blank" rel="noopener">Open installer</a>
+                  <small>http://192.168.241.1</small></li>
+                <li><span>On the installer page, choose the downloaded file and start the installation. <b>All data on the UFS storage is erased.</b> Flipper One restarts into Flipper OS when it's done.</span></li>
+              </ol>
+              <details class="win"><summary>The installer page doesn't open</summary><p>Give the installer up to a minute to start after step 2. On a Mac, allow your browser in System Settings → Privacy &amp; Security → Local Network, then quit and reopen it: without that permission Chrome, Edge and other browsers can't reach the installer, while Safari can. Turn off VPN apps, which can take over the 192.168.241.x network. Windows 10 needs version 20H1 or newer for the USB network adapter.</p></details>
+            </div>
+            <figure class="media placeholder">
+              <svg viewBox="0 0 320 200" aria-hidden="true"><rect x="8" y="8" width="304" height="184" rx="14" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="6 6"/><path d="M110 70h100v60H110z M150 130v18 M134 148h52" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              <figcaption>Picture: the installer page</figcaption>
+            </figure>
+          </div>
+          <div class="action">
+            <button class="connect" id="os-done">Installation finished</button>
+          </div>
+          <div class="complete" hidden>
+            <div class="check" aria-hidden="true"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-16"/></svg></div>
+            <h3>Recovery Complete</h3>
+            <p class="done-sub">Flipper One restarts into Flipper OS.</p>
+            <button class="linkbtn" data-redo="2">Back</button>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <footer class="foot">
+      <span><span id="fw-info">Loading firmware list…</span><span id="installer-info"></span></span>
+      <span class="foot-right">
+        <button class="iconbtn" id="log-toggle" title="Log" aria-label="Show log"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      </span>
+    </footer>
+    <div class="log" id="log" role="log" hidden></div>
+  </div>
+</main>
+
+<div class="overlay" id="overlay" hidden>
+  <svg class="arrow" viewBox="0 0 100 150" aria-hidden="true"><path d="M50 142 V 18" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/><path d="M18 48 L50 12 L82 48" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <div class="overlay-text"><b>Select <em id="overlay-device"></em></b><span id="overlay-hint"></span></div>
+</div>
+
+<script type="module" src="recovery.js"></script>
+</body>
+</html>
