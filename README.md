@@ -39,7 +39,7 @@ The footer shows the selected release and the installer build.
 Access-Control-Allow-Origin: *
 ```
 
-Without that header the browser doesn't let the page read the firmware list or the files: the page shows "Firmware list unavailable" and no step works. The page has no backend to relay them, so this applies on `localhost` too. As of 20 December 2026, `cdn-update` sends the header and `indexer` doesn't yet.
+Without that header the browser doesn't let the page read the firmware list or the files: the footer shows "Firmware list unavailable: <host> sends no CORS header", and each step says so instead of opening the device chooser. Other failures (host unreachable, an HTTP error, a list that is not JSON) are told apart the same way, with the details in the log. The page has no backend to relay them, so this applies on `localhost` too. As of 20 December 2026, `cdn-update` sends the header and `indexer` doesn't yet.
 
 ## URL parameters for testing
 

@@ -99,18 +99,87 @@ const cancelled = (e) => e?.name === 'NotFoundError'; // chooser closed without 
 
 let directory = null;
 let release = null; // { channel, version, files }
+let directoryError = null; // { short, long } once loading has failed
+let directoryLoad = null; // Promise of the load in progress
 const fileCache = new Map();
 
-async function loadDirectory() {
-  try {
-    const r = await fetch(DIRECTORY_URL, { cache: 'no-cache' });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    directory = await r.json();
-  } catch (e) {
-    $('fw-info').textContent = 'Firmware list unavailable';
-    log(`Could not load the firmware list from ${DIRECTORY_URL}: ${e.message}`, 'err');
-    return;
+class LoadError extends Error {
+  constructor(short, long) { super(long); this.short = short; }
+}
+
+/**
+ * Why a fetch of `url` failed. Fetch reports every network-level failure as the same TypeError and
+ * hides the cause, so probe the server once more with a no-cors request: if that gets an answer,
+ * the server is up and the browser refused to show its reply to this page, which is CORS.
+ */
+async function explainFetchFailure(url, e) {
+  const host = new URL(url).host;
+  if (!(e instanceof TypeError)) return new LoadError(e.message, e.message);
+  if (navigator.onLine === false) {
+    return new LoadError('this computer is offline', 'This computer is offline. Connect to the internet and reload the page.');
   }
+  try {
+    await fetch(url, { mode: 'no-cors', cache: 'no-store' });
+    return new LoadError(
+      `${host} sends no CORS header`,
+      `${host} answered, but without an Access-Control-Allow-Origin header, so the browser doesn't let this page (${location.origin}) read the answer. The server must send "Access-Control-Allow-Origin: *".`,
+    );
+  } catch {
+    return new LoadError(
+      `can't reach ${host}`,
+      `Can't reach ${host}: the name doesn't resolve, the connection was refused or timed out, or something on this computer or network (a firewall, VPN, proxy or ad blocker) blocked it.`,
+    );
+  }
+}
+
+async function fetchDirectory() {
+  let r;
+  try {
+    r = await fetch(DIRECTORY_URL, { cache: 'no-cache' });
+  } catch (e) {
+    throw await explainFetchFailure(DIRECTORY_URL, e);
+  }
+  const host = new URL(DIRECTORY_URL).host;
+  if (!r.ok) throw new LoadError(`${host} answered HTTP ${r.status}`, `${host} answered HTTP ${r.status} ${r.statusText}`.trim() + '.');
+  let d;
+  try { d = await r.json(); } catch {
+    throw new LoadError('the list is not valid JSON', `The answer from ${host} is not valid JSON.`);
+  }
+  if (!Array.isArray(d?.channels) || !d.channels.length) {
+    throw new LoadError('the list has no channels', `The list from ${host} has no channels.`);
+  }
+  return d;
+}
+
+function loadDirectory() {
+  directoryLoad ??= (async () => {
+    try {
+      directory = await fetchDirectory();
+    } catch (e) {
+      directoryError = { short: e.short || e.message, long: e.message };
+      $('fw-info').textContent = `Firmware list unavailable: ${directoryError.short}`;
+      $('fw-info').title = directoryError.long;
+      log(`Could not load the firmware list from ${DIRECTORY_URL}. ${directoryError.long}`, 'err');
+      $('bundle-meta').textContent = 'The firmware list didn\'t load, so there is nothing to download.';
+      return;
+    }
+    showDirectory();
+  })();
+  return directoryLoad;
+}
+
+/**
+ * Wait for the firmware list, then make sure there is a release to use: an error that says why not
+ * otherwise, before any device chooser opens.
+ */
+async function requireRelease(what) {
+  await loadDirectory();
+  if (release) return release;
+  if (directoryError) throw new Error(`Can't ${what}: the firmware list didn't load (${directoryError.short}). Reload the page to try again; the log has the details.`);
+  throw new Error(`Can't ${what}: the selected channel has no builds. Choose another update channel.`);
+}
+
+function showDirectory() {
   const sel = $('channel');
   sel.replaceChildren(...directory.channels.map((c) => new Option(c.title || c.id, c.id)));
   let saved = null;
@@ -123,9 +192,16 @@ async function loadDirectory() {
 
 function selectChannel(id) {
   const ch = directory.channels.find((c) => c.id === id);
-  const version = [...ch.versions].sort((a, b) => b.timestamp - a.timestamp)[0];
-  release = { channel: ch, version, files: version.files };
+  const version = [...(ch?.versions || [])].sort((a, b) => b.timestamp - a.timestamp)[0];
   fileCache.clear();
+  if (!version) {
+    release = null;
+    $('fw-info').textContent = `The ${ch?.title || id} has no builds`;
+    log(`Firmware: the ${id} channel has no builds`, 'err');
+    updateBundleLink();
+    return;
+  }
+  release = { channel: ch, version, files: version.files || [] };
   const date = new Date(version.timestamp * 1000).toISOString().slice(0, 10);
   $('fw-info').textContent = `Flipper OS ${version.version} · ${date}`;
   log(`Firmware: ${ch.id} ${version.version} (${date})`);
@@ -190,6 +266,8 @@ $('mcu-connect').onclick = async () => {
   $('mcu-full-erase').disabled = $('channel').disabled = true;
   let dev = null;
   try {
+    const override = new URLSearchParams(location.search).get('mcu');
+    if (!override) await requireRelease('restore the MCU');
     const usb = await withChooser('Flipper One MCU Bootloader', '', () =>
       navigator.usb.requestDevice({ filters: MCU_BOOTLOADERS.map(({ vendorId, productId }) => ({ vendorId, productId })) }));
     dev = new PicobootDevice(usb);
@@ -198,7 +276,6 @@ $('mcu-connect').onclick = async () => {
 
     // The recovery UF2 holds the partition table and the firmware at absolute flash addresses,
     // so it is correct to write raw. ?mcu=<url> overrides it for testing.
-    const override = new URLSearchParams(location.search).get('mcu');
     let file, fwName;
     if (override) { file = { url: new URL(override, location.href).href }; fwName = file.url.split('/').pop(); }
     else {
@@ -343,6 +420,7 @@ $('mrom-connect').onclick = async () => {
   mrom.busy(true);
   let dev = null;
   try {
+    await requireRelease('start the installer');
     const usb = await withChooser('Unknown device from Fuzhou Rockchip Electronics Company', '', () =>
       navigator.usb.requestDevice({ filters: [MASKROM] }));
     dev = new RockUsbDevice(usb);
@@ -389,7 +467,11 @@ function waitForDisconnect(usb, ms) {
 async function updateBundleLink() {
   const a = $('bundle-link');
   let f;
-  try { f = findFile('bundle-archive'); } catch { a.setAttribute('aria-disabled', 'true'); return; }
+  try { f = findFile('bundle-archive'); } catch (e) {
+    a.setAttribute('aria-disabled', 'true');
+    $('bundle-meta').textContent = release ? e.message : '';
+    return;
+  }
   a.removeAttribute('aria-disabled');
   a.href = f.url;
   a.textContent = `Download Flipper OS ${release.version.version}`;
