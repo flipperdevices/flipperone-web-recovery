@@ -8,7 +8,7 @@ The page is a widget with three tabs. Every tab says how to put the device into 
 |---|---|---|
 | 1. MCU Recovery | Writes the MCU recovery UF2 (partition table and firmware) through the boot ROM's PICOBOOT interface, erasing only the flash it writes to. **Erase MCU flash before writing**, under Connect, erases all of it first, settings included. It then verifies the write and restarts the MCU. | Flipper One MCU Bootloader `37c1:f102` (rev. F0B1C2, target `f2`), or RP2350 `2e8a:000f` (F0B0C1 prototype, target `f1`) |
 | 2. MaskROM Loader | Uploads `installer-falcon-loader.bin` into the RK3576's RAM through MaskROM and starts the Flipper OS installer. Nothing is written to storage. | Rockchip MaskROM `2207:350e` |
-| 3. Flipper OS Flasher | Links the Flipper OS bundle for download and opens the installer's own page at http://192.168.241.1, where the user uploads the bundle. | none (the installer is a USB network adapter, `37c1:f121`) |
+| 3. Flipper OS Flasher | Downloads the Flipper OS bundle and finds the installer's web API at http://192.168.241.1. When both are ready, **Install Flipper OS** sends the bundle to the installer, which writes it to the UFS storage, and the page shows its progress and log. | none (the installer is a USB network adapter, `37c1:f121`) |
 
 Step 1 also has **Connect to MCU serial port**. It opens the MCU's debug serial port (`37c1:f101`) and shows the output of the `device_info` command.
 
@@ -41,12 +41,28 @@ Access-Control-Allow-Origin: *
 
 Without that header the browser doesn't let the page read the firmware list or the files: the footer shows "Firmware list unavailable: <host> sends no CORS header", and each step says so instead of opening the device chooser. Other failures (host unreachable, an HTTP error, a list that is not JSON) are told apart the same way, with the details in the log. The page has no backend to relay them, so this applies on `localhost` too. As of 20 December 2026, both send it. (`indexer.flipper.net.flipp.dev` serves the same list without the header, so the page doesn't use it.)
 
+## How step 3 works
+
+Opening step 3 starts two things at once:
+
+- **The bundle download.** The bundle (about 2.25 GiB) is saved in the browser's private storage (OPFS) as 64 MiB pieces under `bundles/<sha256>/`, and its SHA-256 is checked as it arrives. Chrome commits a piece only when it is closed, so a download that stops (a closed tab, a lost connection) goes on from the last whole piece next time, with an HTTP `Range` request. A finished bundle is used again on the next visit, so a second device doesn't download it again. Only one bundle is kept; **Remove the downloaded Flipper OS from this browser**, on the finished screen, deletes it.
+- **The installer search.** The page asks the installer's `GET /status` every 2 seconds and shows the board, the UFS device and the installer's phase. If it doesn't answer after 15 seconds, the page works out why: an installer that answers without CORS headers (installers built before web recovery support, which includes the nightly of 20 December 2026), the browser's local network permission, or nothing answering at all.
+
+**Install Flipper OS** is enabled when both are ready. It sends `PUT /install?target=<UFS device>` with the bundle as the body, so the installer never picks the SD card. While the upload runs, the page shows the installer's progress from `/status`; the answer to the `PUT` is the installer's log, which the page copies to its own log, ending with `status: done` or `status: failed: …`. **Cancel** stops the upload; once the installer has the whole bundle it is installing, and the page can't stop it. After a real install (not a dry run), **Restart Flipper One** sends `POST /reboot`.
+
+**Reprovision UFS if its layout doesn't match**, under the button, is off by default. When it is on, the request carries `ufs=reprovision`, and the installer rewrites a UFS that isn't partitioned for Flipper OS, erasing all of it. An installer that reports `ufs_needs_reprovision` in `/status` gets the button disabled, with the reason, until the box is ticked. An older one refuses the upload instead, and the page says to tick the box.
+
+The page reaches the installer only if the installer allows its origin. Installers with web recovery support allow `https://flipperdevices.github.io` and any `localhost` page; `--web-allow-origin` adds others. From the hosted (https) page, Chrome treats http://192.168.241.1 as a local network device: the page asks with `targetAddressSpace: 'local'`, and Chrome asks the user once to allow it.
+
+Without the page, the same install works by hand: **Install without this page** links the bundle and the installer's own page.
+
 ## URL parameters for testing
 
 | Parameter | Effect |
 |---|---|
 | `?directory=<url>` | Use another firmware list. |
 | `?mcu=<url>` | Flash this UF2 in step 1 instead of the one from the firmware list. A relative URL is resolved against the page. It must still be a recovery image with a partition table. |
+| `?installer=<url>` | Use the installer at this address in step 3 instead of http://192.168.241.1, for example a dry-run installer on a development board started with `--web-listen 0.0.0.0:8080`. |
 
 ## Running it locally
 
@@ -71,9 +87,10 @@ The repository is the site: GitHub Pages serves it from the root of `main` (Sett
 | `index.html`, `recovery.css`, `recovery.js` | The page: tabs, steps, firmware list, chooser overlay |
 | `picoboot.js` | RP2350 PICOBOOT over WebUSB (erase, write, read back, reboot), UF2 parser, MCU USB IDs |
 | `rockusb.js` | Rockchip MaskROM over WebUSB: loader (LDR) parser and upload |
+| `sha256.js` | SHA-256 that takes its input in pieces, for checking the bundle as it downloads |
 | `assets/` | Pictures of entering the MCU bootloader and of the USB-C 1 port |
 
-The repository holds no firmware: the page downloads every loader, UF2 and bundle from the update server each time it is used. `.gitignore` keeps `*.bin` and `*.uf2` out.
+The repository holds no firmware: the page downloads every loader, UF2 and bundle from the update server. Only the bundle is kept, in the browser's own storage, to save downloading 2 GiB again. `.gitignore` keeps `*.bin` and `*.uf2` out.
 
 ## How the MCU flash works
 
@@ -97,11 +114,12 @@ When a command fails, the page reads the boot ROM's status with `GET_COMMAND_STA
 
 ## macOS
 
-- **Step 3:** browsers other than Safari reach http://192.168.241.1 only with the Local Network permission (System Settings → Privacy & Security → Local Network). Without it, Chrome shows "This site can't be reached" even though Safari and `curl` work. Turn it on, then quit and reopen the browser. The planned in-page install needs it too.
+- **Step 3:** browsers other than Safari reach http://192.168.241.1 only with the Local Network permission (System Settings → Privacy & Security → Local Network). Without it, Chrome shows "This site can't be reached" even though Safari and `curl` work. Turn it on, then quit and reopen the browser. Step 3's install from the page needs it too.
 
 ## Still to do
 
 - `mcu-recovery-uf2` should reach the release channel.
 - Steps 2 and 3 have placeholder pictures.
 - Step 1 hasn't been tested on a device with the recovery image from the firmware list, and step 2 hasn't been tested with the nightly installer.
-- A fully automatic step 3 would need the installer's web API to allow requests from the page (CORS and Chrome's Local Network Access).
+- Step 3's install from the page needs an installer with web recovery support (CORS, and the hosted page's origin allowed). Until the nightly loader has one, the page says so, and the install works by hand from the installer's own page.
+- Step 3 hasn't been run against a real installer yet, only against a mock of its API.

@@ -1,5 +1,6 @@
 import { RockUsbDevice, parseBootFile } from './rockusb.js';
 import { PicobootDevice, MCU_BOOTLOADERS, MCU_SERIAL, parseUF2 } from './picoboot.js';
+import { Sha256 } from './sha256.js';
 
 // Firmware index (update server). ?directory=<url> overrides it for testing.
 const DIRECTORY_URL = new URLSearchParams(location.search).get('directory')
@@ -44,6 +45,7 @@ function goTo(n) {
   });
   panels.forEach((p, i) => { p.inert = i !== n; });
   if (n === 1) try { prefetchInstaller(); } catch { /* no installer in this release */ }
+  if (n === 2) enterFlasher();
 }
 tabs.forEach((t, i) => {
   t.onclick = () => goTo(i);
@@ -160,7 +162,8 @@ function loadDirectory() {
       $('fw-info').textContent = `Firmware list unavailable: ${directoryError.short}`;
       $('fw-info').title = directoryError.long;
       log(`Could not load the firmware list from ${DIRECTORY_URL}. ${directoryError.long}`, 'err');
-      $('bundle-meta').textContent = 'The firmware list didn\'t load, so there is nothing to download.';
+      $('bundle-meta').textContent = '(the firmware list didn\'t load, so there is nothing to download)';
+      row('bundle', 'bad', `the firmware list didn't load (${directoryError.short}); reload to try again`);
       return;
     }
     showDirectory();
@@ -462,29 +465,483 @@ function waitForDisconnect(usb, ms) {
   });
 }
 
-// ------------------------------------------------------------------ step 3: Flipper OS (installer hand-off)
+// ------------------------------------------------------------------ step 3: Flipper OS
+
+// The installer's web API on the USB link. ?installer=<url> points the page at another one for
+// testing, such as a dry-run installer on a development board.
+const INSTALLER_URL = (new URLSearchParams(location.search).get('installer') || 'http://192.168.241.1').replace(/\/+$/, '');
+const INSTALLER_HOST = new URL(INSTALLER_URL).host;
+// Chrome lets an https page reach a device on the local network over plain http only when the
+// request says the device is local (Local Network Access), and then asks the user once. A loopback
+// address is not "local", so testing against localhost goes without it.
+const LOCAL_NET = /^(localhost|127\.|\[::1\])/.test(INSTALLER_HOST) ? {} : { targetAddressSpace: 'local' };
+const installerFetch = (path, opts = {}) => fetch(INSTALLER_URL + path, { cache: 'no-store', ...LOCAL_NET, ...opts });
+
+const os = {
+  job: null, // { url, promise, blob } of the bundle being downloaded or ready
+  status: null, // the installer's last /status, while it answers
+  watching: false,
+  running: false,
+  abort: null,
+};
+
+function row(id, state, text) {
+  $(`os-${id}-row`).className = state || '';
+  $(`os-${id}`).textContent = text;
+}
+const fmtDisk = (n) => (n >= 1e9 ? `${Math.round(n / 1e9)} GB` : fmtBytes(n));
+
+function enterFlasher() {
+  if (directory) prepareBundle();
+  watchInstaller();
+}
+
+// ---- the bundle, kept in the browser's private storage (OPFS)
+//
+// Kept as 64 MiB pieces in bundles/<sha256>/: a piece is written whole and closed, which is when
+// Chrome commits it, so a download that stops part-way goes on from the last full piece next time.
+// The pieces are uploaded as one Blob, which stays on disk.
+
+const PIECE = 64 << 20;
+const DONE_MARK = 'complete';
+
+async function bundlesDir() {
+  const root = await navigator.storage.getDirectory();
+  return root.getDirectoryHandle('bundles', { create: true });
+}
+
+async function pieceFiles(dir) {
+  const names = [];
+  for await (const [name, h] of dir.entries()) if (h.kind === 'file' && /^\d{4}$/.test(name)) names.push(name);
+  names.sort();
+  return Promise.all(names.map(async (n) => (await dir.getFileHandle(n)).getFile()));
+}
+
+function prepareBundle() {
+  let file;
+  try { file = findFile('bundle-archive'); } catch (e) {
+    os.job?.abort.abort();
+    os.job = null;
+    row('bundle', 'bad', e.message.replace(/^This firmware release has/, 'this channel has'));
+    updateInstall();
+    return;
+  }
+  if (os.job?.url === file.url) return;
+  os.job?.abort.abort(); // the channel changed
+  const job = { url: file.url, abort: new AbortController(), blob: null, version: release.version.version };
+  os.job = job;
+  const say = (state, text) => { if (os.job === job) { row('bundle', state, text); updateInstall(); } };
+  const bar = $('os-dl-bar');
+  job.promise = downloadBundle(file, job, say)
+    .then((blob) => {
+      if (os.job !== job) return;
+      job.blob = blob;
+      bar.hidden = true;
+      say('ok', `${job.version} · ${fmtBytes(blob.size)}, downloaded and checked`);
+    })
+    .catch((e) => {
+      if (os.job !== job) return;
+      bar.hidden = true;
+      if (e.name === 'AbortError') return;
+      log(`Flipper OS download: ${e.message}`, 'err');
+      say('bad', e.message);
+      os.job = null; // entering step 3 again retries
+    });
+}
+
+async function downloadBundle(file, job, say) {
+  const name = file.url.split('/').pop();
+  const bar = $('os-dl-bar');
+  const showBar = (frac) => { bar.hidden = false; bar.querySelector('i').style.width = `${frac * 100}%`; };
+  const all = await bundlesDir();
+  const key = (file.sha256 || name).toLowerCase();
+  // Keep only this bundle: one is 2 GiB.
+  for await (const k of all.keys()) if (k !== key) await all.removeEntry(k, { recursive: true }).catch(() => {});
+  const dir = await all.getDirectoryHandle(key, { create: true });
+
+  const pieces = await pieceFiles(dir);
+  try {
+    await dir.getFileHandle(DONE_MARK);
+    log(`Flipper OS ${job.version}: using the copy downloaded earlier (${name})`);
+    return new Blob(pieces, { type: 'application/octet-stream' });
+  } catch { /* not complete yet */ }
+
+  // Pieces from an earlier try: all are whole except perhaps the last, which is dropped.
+  let keep = pieces.length;
+  while (keep && pieces[keep - 1].size !== PIECE) keep--;
+  for (let i = keep; i < pieces.length; i++) await dir.removeEntry(pieces[i].name).catch(() => {});
+  let sha = new Sha256();
+  let have = keep * PIECE;
+  if (keep) {
+    say('busy', `${job.version}: checking the ${fmtBytes(have)} downloaded earlier…`);
+    for (let i = 0; i < keep; i++) {
+      const reader = pieces[i].stream().getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        sha.update(value);
+      }
+      showBar((i + 1) / keep);
+      if (job.abort.signal.aborted) throw new DOMException('aborted', 'AbortError');
+    }
+  }
+
+  say('busy', `${job.version}: starting the download…`);
+  let r;
+  try {
+    r = await fetch(new URL(file.url, DIRECTORY_URL), { cache: 'no-store', signal: job.abort.signal, headers: have ? { Range: `bytes=${have}-` } : {} });
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    throw (await explainFetchFailure(new URL(file.url, DIRECTORY_URL).href, e));
+  }
+  if (!r.ok || (r.headers.get('content-type') || '').startsWith('text/html')) {
+    throw new Error(`${name} is not on the server (HTTP ${r.status}); try another channel`);
+  }
+  if (have && r.status === 206) log(`Flipper OS ${job.version}: going on from the ${fmtBytes(have)} downloaded earlier`);
+  if (have && r.status !== 206) {
+    log(`Flipper OS ${job.version}: the server sent the whole file, so the download starts over`);
+    // The server sent the whole file: start over.
+    for (let i = 0; i < keep; i++) await dir.removeEntry(String(i).padStart(4, '0')).catch(() => {});
+    have = 0;
+    keep = 0;
+    sha = new Sha256();
+  }
+  const total = have + (Number(r.headers.get('content-length')) || 0);
+  const { quota, usage } = await navigator.storage.estimate().catch(() => ({}));
+  if (quota && total && quota - usage < total - have + (64 << 20)) {
+    throw new Error(`not enough disk space for the browser to keep it: it needs ${fmtBytes(total - have)}, the browser may use ${fmtBytes(quota - usage)} more. Free some disk space and reload.`);
+  }
+
+  let index = keep;
+  let writer = null;
+  let inPiece = 0;
+  const nextPiece = async () => {
+    const h = await dir.getFileHandle(String(index++).padStart(4, '0'), { create: true });
+    writer = await h.createWritable();
+    inPiece = 0;
+  };
+  const reader = r.body.getReader();
+  let got = have;
+  let shown = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      sha.update(value);
+      let off = 0;
+      while (off < value.length) {
+        if (!writer) await nextPiece();
+        const n = Math.min(PIECE - inPiece, value.length - off);
+        await writer.write(off === 0 && n === value.length ? value : value.subarray(off, off + n));
+        inPiece += n;
+        off += n;
+        if (inPiece === PIECE) { await writer.close(); writer = null; }
+      }
+      got += value.length;
+      const now = performance.now();
+      if (now - shown > 250) {
+        shown = now;
+        if (total) showBar(got / total);
+        say('busy', `${job.version}: downloading… ${fmtBytes(got)}${total ? ` of ${fmtBytes(total)}` : ''}`);
+      }
+    }
+    if (writer) { await writer.close(); writer = null; }
+  } catch (e) {
+    await writer?.abort().catch(() => {}); // a part-filled piece is dropped; whole ones stay
+    if (e.name === 'AbortError') throw e;
+    throw new Error(`the download stopped at ${fmtBytes(got)}: ${e.message}. Reload the page to go on from there.`);
+  }
+
+  const sum = sha.hex();
+  if (file.sha256 && sum !== file.sha256.toLowerCase()) {
+    await all.removeEntry(key, { recursive: true }).catch(() => {});
+    throw new Error(`${name} failed its checksum. The file may have changed on the server; reload to download it again.`);
+  }
+  await dir.getFileHandle(DONE_MARK, { create: true });
+  log(`Downloaded ${name} (${fmtBytes(got)})${file.sha256 ? ', SHA-256 OK' : ''}`);
+  return new Blob(await pieceFiles(dir), { type: 'application/octet-stream' });
+}
+
+async function forgetBundles() {
+  os.job?.abort.abort();
+  os.job = null;
+  const root = await navigator.storage.getDirectory();
+  await root.removeEntry('bundles', { recursive: true }).catch(() => {});
+}
+
+// ---- the installer
+
+async function getStatus(ms = 4000) {
+  const r = await installerFetch('/status', { signal: AbortSignal.timeout(ms) });
+  if (!r.ok) throw new Error(`the installer answered HTTP ${r.status}`);
+  return r.json();
+}
+
+const ufsOf = (s) => s?.devices?.find((d) => d.kind === 'UFS');
+
+/** Why the installer doesn't answer: the browser only says "Failed to fetch". */
+async function diagnoseInstaller() {
+  // A no-cors request gets through whenever the installer is up and the browser lets this page reach
+  // the local network: then what's missing is the installer's CORS answer.
+  try {
+    await fetch(`${INSTALLER_URL}/status`, { mode: 'no-cors', cache: 'no-store', ...LOCAL_NET, signal: AbortSignal.timeout(4000) });
+    return `the installer at ${INSTALLER_HOST} answers, but its version doesn't let this page use it. Install with its own page instead (see "Install without this page").`;
+  } catch { /* not reachable from here */ }
+  // Only a page on a public site needs the local network permission (a localhost page reads as
+  // "denied" even while it reaches the installer).
+  if (LOCAL_NET.targetAddressSpace && !/^(localhost|127\.|\[::1\])/.test(location.hostname)) {
+    for (const name of ['local-network-access', 'local-network']) {
+      try {
+        if ((await navigator.permissions.query({ name })).state === 'denied') {
+          return 'this page may not reach devices on the local network. Allow it in the site settings (the icon left of the address), then reload.';
+        }
+        break;
+      } catch { /* this browser doesn't know that permission */ }
+    }
+  }
+  return `nothing answers at ${INSTALLER_HOST} yet. Is the installer on Flipper One's screen? See "The installer isn't found".`;
+}
+
+async function watchInstaller() {
+  if (os.watching) return;
+  os.watching = true;
+  const since = Date.now();
+  let hint = null;
+  let nextCheck = 15000;
+  let lastSeen = null;
+  row('dev', 'busy', `looking for it at ${INSTALLER_HOST}…`);
+  try {
+    while (current === 2 && !os.running) {
+      try {
+        const s = await getStatus();
+        if (!lastSeen) log(`Installer at ${INSTALLER_HOST}: ${s.board?.model || 'unknown board'}, installer ${s.version} (${(s.revision || '').slice(0, 7)}), ${s.phase}${s.dry_run ? ', dry run' : ''}`);
+        lastSeen = Date.now();
+        os.status = s;
+        showInstaller(s);
+      } catch (e) {
+        if (os.running) break;
+        if (lastSeen) log(`Installer at ${INSTALLER_HOST} stopped answering`, 'err');
+        os.status = null;
+        lastSeen = null;
+        const waited = Date.now() - since;
+        if (waited > nextCheck) {
+          hint = await diagnoseInstaller();
+          nextCheck = waited + 30000;
+        }
+        row('dev', hint ? 'bad' : 'busy', hint || `looking for it at ${INSTALLER_HOST}… ${Math.round(waited / 1000)} s`);
+      }
+      updateInstall();
+      await sleep(os.status ? 3000 : 2000);
+    }
+  } finally {
+    os.watching = false;
+  }
+}
+
+function showInstaller(s) {
+  const ufs = ufsOf(s);
+  const where = `${s.board?.model || 'Flipper One'}${s.dry_run ? ' (dry run: nothing is written)' : ''}`;
+  if (!ufs) return row('dev', 'bad', `${where}: no UFS storage found`);
+  const disk = `UFS ${fmtDisk(ufs.size_bytes)}`;
+  switch (s.phase) {
+    case 'discovering': return row('dev', 'busy', `${where}: starting up…`);
+    case 'provisioning': case 'receiving': case 'installing':
+      return row('dev', 'busy', `${where}: busy (${s.phase_label}). Another page or Flipper One's own menu started it.`);
+    case 'failed': return row('dev', 'ok', `${where}, ${disk}. The last installation failed: ${s.error}`);
+    case 'done': return row('dev', 'ok', `${where}, ${disk}. An installation has finished; you can install again.`);
+    default: break;
+  }
+  if (needsReprovision(s) && !$('os-reprovision').checked) {
+    return row('dev', 'bad', `${where}: the ${disk} isn't partitioned for Flipper OS. To install, tick "Reprovision UFS" below: that erases all of it.`);
+  }
+  row('dev', 'ok', `${where}, ${disk} ready${needsReprovision(s) ? ', to be reprovisioned' : ''}`);
+}
+
+// The installer says so in ufs_needs_reprovision. One that doesn't (older ones), or doesn't know the
+// UFS yet, refuses the upload if it has to, and the error says to tick the box.
+const needsReprovision = (s) => s.ufs_needs_reprovision === true;
+
+function updateInstall() {
+  const s = os.status;
+  const ufs = ufsOf(s);
+  const ready = !os.running && os.job?.blob && s?.can_upload && ufs && s.phase !== 'discovering'
+    && (!needsReprovision(s) || $('os-reprovision').checked);
+  $('os-install').disabled = !ready;
+}
+$('os-reprovision').onchange = () => { if (os.status) showInstaller(os.status); updateInstall(); };
+
+function osProgress(frac, msg) {
+  const bar = $('os-progress');
+  bar.hidden = false;
+  bar.querySelector('i').style.width = `${Math.max(0, Math.min(1, frac)) * 100}%`;
+  bar.querySelector('.msg').textContent = msg;
+}
+function osError(msg) {
+  log(msg, 'err');
+  $('os-error').textContent = msg;
+  $('os-error').hidden = false;
+}
+
+/** Copy the installer's log, as it streams back, to ours. Returns its last line's status. */
+async function followInstallLog(body, onLine) {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = '';
+  let end = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    const lines = (rest + value).split('\n');
+    rest = lines.pop();
+    for (const line of lines) {
+      if (!line) continue;
+      if (line.startsWith('status: ')) end = line.slice(8);
+      else onLine(line);
+    }
+  }
+  if (rest.startsWith('status: ')) end = rest.slice(8);
+  return end;
+}
+
+$('os-install').onclick = async () => {
+  const s = os.status;
+  const ufs = ufsOf(s);
+  const blob = os.job?.blob;
+  if (!s || !ufs || !blob) return;
+  const reprovision = $('os-reprovision').checked;
+  const version = os.job.version;
+  os.running = true;
+  updateInstall();
+  $('os-error').hidden = true;
+  $('channel').disabled = true;
+  $('os-reprovision').disabled = true;
+  const abort = new AbortController();
+  os.abort = abort;
+  $('os-cancel').hidden = false;
+
+  const q = new URLSearchParams({ target: ufs.path });
+  if (reprovision) q.set('ufs', 'reprovision');
+  log(`Installing Flipper OS ${version} (${fmtBytes(blob.size)}) on ${ufs.path} at ${INSTALLER_HOST}${reprovision ? ', reprovisioning UFS if needed' : ''}${s.dry_run ? ' (dry run)' : ''}`);
+  osProgress(0, 'Sending Flipper OS to Flipper One…');
+
+  let lastLine = '';
+  let polling = true;
+  const poller = (async () => {
+    while (polling) {
+      try {
+        const st = await getStatus(3000);
+        if (!polling) break;
+        const pct = `${Math.round((st.progress || 0) * 100)}%`;
+        if (st.phase === 'receiving') osProgress(st.progress, `Sending Flipper OS to Flipper One… ${pct}`);
+        else if (st.phase === 'installing' || st.phase === 'provisioning') {
+          osProgress(st.progress, `${st.phase_label[0].toUpperCase()}${st.phase_label.slice(1)}… ${pct}${lastLine ? ` · ${lastLine}` : ''}`);
+        }
+      } catch { /* the upload keeps the installer busy; try again */ }
+      await sleep(1000);
+    }
+  })();
+
+  let ok = false;
+  try {
+    let r;
+    try {
+      r = await installerFetch(`/install?${q}`, {
+        method: 'PUT',
+        body: blob,
+        headers: { 'Content-Type': 'application/octet-stream' },
+        signal: abort.signal,
+      });
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      let now = '';
+      try { const st = await getStatus(); now = st.phase === 'failed' ? ` It says: ${st.error}` : ` It is ${st.phase_label} now.`; } catch { now = ' It doesn\'t answer now.'; }
+      throw new Error(`The connection to the installer broke during the upload (${e.message}).${now}`);
+    }
+    if (!r.ok) {
+      const why = (await r.text().catch(() => '')).trim().replace(/^error:\s*/, '');
+      const tick = /ufs=reprovision/.test(why) ? ' Tick "Reprovision UFS" and install again.' : '';
+      throw new Error(`The installer refused Flipper OS: ${why || `HTTP ${r.status}`}.${tick}`);
+    }
+    // The installer has the bundle and is installing; nothing here can stop it now.
+    $('os-cancel').hidden = true;
+    const end = await followInstallLog(r.body, (line) => { lastLine = line; log(`installer: ${line}`); });
+    if (end === 'done') ok = true;
+    else if (end) throw new Error(`The installation ${end.startsWith('failed') ? end : `ended: ${end}`}`);
+    else throw new Error('The connection to the installer closed before the installation finished. Check Flipper One\'s screen.');
+  } catch (e) {
+    if (e.name === 'AbortError') log('Upload cancelled: nothing was written', 'err');
+    else osError(e.message);
+  } finally {
+    polling = false;
+    await poller;
+    os.running = false;
+    os.abort = null;
+    $('os-cancel').hidden = true;
+    $('os-progress').hidden = true;
+    $('channel').disabled = false;
+    $('os-reprovision').disabled = false;
+  }
+
+  if (ok) {
+    let st = null;
+    try { st = await getStatus(); } catch { /* shown without the restart button */ }
+    log(`Flipper OS ${version} installed${s.dry_run ? ' (dry run: nothing was written)' : ''}`, 'ok');
+    $('os-done-sub').textContent = s.dry_run
+      ? 'The dry run finished. Nothing was written.'
+      : 'Flipper OS is installed. Restart Flipper One to start it.';
+    $('os-reboot').hidden = !st?.can_reboot;
+    $('os-forget').hidden = false;
+    setDone(2, true);
+  }
+  watchInstaller();
+};
+
+$('os-cancel').onclick = () => os.abort?.abort();
+
+$('os-reboot').onclick = async () => {
+  $('os-reboot').disabled = true;
+  try {
+    const r = await installerFetch('/reboot', { method: 'POST' });
+    if (!r.ok) throw new Error((await r.text()).trim().replace(/^error:\s*/, '') || `HTTP ${r.status}`);
+    log('Flipper One is restarting into Flipper OS', 'ok');
+    $('os-done-sub').textContent = 'Flipper One is restarting into Flipper OS.';
+    $('os-reboot').hidden = true;
+  } catch (e) {
+    log(`Restart: ${e.message}`, 'err');
+    $('os-done-sub').textContent = `Restart didn't work (${e.message}). Hold the power button to restart Flipper One.`;
+  } finally {
+    $('os-reboot').disabled = false;
+  }
+};
+
+$('os-forget').onclick = async () => {
+  await forgetBundles();
+  log('Removed the downloaded Flipper OS from this browser');
+  $('os-forget').hidden = true;
+  row('bundle', '', 'removed from this browser; it is downloaded again next time');
+  updateInstall();
+};
 
 async function updateBundleLink() {
   const a = $('bundle-link');
+  if (current === 2) prepareBundle();
   let f;
   try { f = findFile('bundle-archive'); } catch (e) {
     a.setAttribute('aria-disabled', 'true');
-    $('bundle-meta').textContent = release ? e.message : '';
+    $('bundle-meta').textContent = release ? `(${e.message})` : '';
     return;
   }
   a.removeAttribute('aria-disabled');
   a.href = f.url;
-  a.textContent = `Download Flipper OS ${release.version.version}`;
-  $('bundle-meta').textContent = f.url.split('/').pop();
+  a.textContent = `Flipper OS ${release.version.version}`;
+  $('bundle-meta').textContent = `(${f.url.split('/').pop()})`;
   try {
     const r = await fetch(new URL(f.url, DIRECTORY_URL), { method: 'HEAD' });
     const len = Number(r.headers.get('content-length'));
     const type = r.headers.get('content-type') || '';
-    if (!r.ok || type.startsWith('text/html')) $('bundle-meta').textContent = 'not available on the server, try another channel';
-    else if (len) $('bundle-meta').textContent = `${f.url.split('/').pop()} · ${fmtBytes(len)}`;
+    if (!r.ok || type.startsWith('text/html')) $('bundle-meta').textContent = '(not available on the server, try another channel)';
+    else if (len) $('bundle-meta').textContent = `(${f.url.split('/').pop()} · ${fmtBytes(len)})`;
   } catch { /* keep the file name */ }
 }
-$('os-done').onclick = () => setDone(2, true);
 
 // ------------------------------------------------------------------ slideshow
 

@@ -118,31 +118,44 @@
           <div class="panel-grid">
             <div class="copy">
               <h2>Flipper OS Flasher</h2>
-              <p>The installer now runs on Flipper One. It shows up on this computer as a USB network adapter and has its own install page. It erases the internal UFS storage and installs Flipper OS from the release file.</p>
-              <ol class="howto steps3">
-                <li><span>Download the Flipper OS release file.</span>
-                  <a class="btn" id="bundle-link" href="#" download>Download Flipper OS</a>
-                  <small id="bundle-meta"></small></li>
-                <li><span>When Flipper One's screen shows the installer, open its page.</span>
-                  <a class="btn primary" id="installer-open" href="http://192.168.241.1/" target="_blank" rel="noopener">Open installer</a>
-                  <small>http://192.168.241.1</small></li>
-                <li><span>On the installer page, choose the downloaded file and start the installation. <b>All data on the UFS storage is erased.</b> Flipper One restarts into Flipper OS when it's done.</span></li>
+              <p>The installer now runs on Flipper One and shows up on this computer as a USB network adapter. This step downloads Flipper OS and sends it to the installer, which writes it to the internal UFS storage. <b>Everything on the UFS storage is erased.</b></p>
+              <ol class="howto">
+                <li>Keep Flipper One connected with the <b>USB-C 1</b> port and wait for the installer on its screen.</li>
+                <li>If the browser asks whether this page may reach devices on your local network, allow it.</li>
+                <li>Click <b>Install Flipper OS</b> and keep this page open until it's done.</li>
               </ol>
-              <details class="win"><summary>The installer page doesn't open</summary><p>Give the installer up to a minute to start after step 2. On a Mac, allow your browser in System Settings → Privacy &amp; Security → Local Network, then quit and reopen it: without that permission Chrome, Edge and other browsers can't reach the installer, while Safari can. Turn off VPN apps, which can take over the 192.168.241.x network. Windows 10 needs version 20H1 or newer for the USB network adapter.</p></details>
+              <details class="win"><summary>The installer isn't found</summary><p>Give the installer up to a minute to start after step 2. On a Mac, allow your browser in System Settings → Privacy &amp; Security → Local Network, then quit and reopen it: without that permission Chrome, Edge and other browsers can't reach the installer, while Safari can. If you blocked local network access for this page, allow it again in the site settings (the icon left of the address). Turn off VPN apps, which can take over the 192.168.241.x network. Windows 10 needs version 20H1 or newer for the USB network adapter.</p></details>
+              <details class="win"><summary>Install without this page</summary><p>Download <a id="bundle-link" href="#" download>Flipper OS</a> <span id="bundle-meta"></span>, then open the installer's own page at <a href="http://192.168.241.1/" target="_blank" rel="noopener">http://192.168.241.1</a>, choose the file and start the installation.</p></details>
             </div>
             <figure class="media placeholder">
               <svg viewBox="0 0 320 200" aria-hidden="true"><rect x="8" y="8" width="304" height="184" rx="14" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="6 6"/><path d="M110 70h100v60H110z M150 130v18 M134 148h52" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-              <figcaption>Picture: the installer page</figcaption>
+              <figcaption>Picture: the installer on Flipper One's screen</figcaption>
             </figure>
           </div>
           <div class="action">
-            <button class="connect" id="os-done">Installation finished</button>
+            <ul class="checks">
+              <li id="os-bundle-row"><span class="mark" aria-hidden="true"></span><span><b>Flipper OS</b> <span id="os-bundle">waiting for the firmware list</span></span>
+                <div class="bar thin" id="os-dl-bar" hidden><i></i></div></li>
+              <li id="os-dev-row"><span class="mark" aria-hidden="true"></span><span><b>Installer</b> <span id="os-dev">not looked for yet</span></span></li>
+            </ul>
+            <button class="connect" id="os-install" disabled>Install Flipper OS</button>
+            <div class="progress" id="os-progress" hidden><div class="bar"><i></i></div><div class="msg"></div></div>
+            <div class="error" id="os-error" role="alert" hidden></div>
+            <label class="opt">
+              <span class="opt-row"><input type="checkbox" id="os-reprovision"> <span class="opt-title">Reprovision UFS if its layout doesn't match</span></span>
+              <small><span>Rewrites the UFS partition layout, which erases all of it, user data included.</span> <span>Needed for a blank UFS or one partitioned for something else.</span></small>
+            </label>
+          </div>
+          <div class="aux">
+            <button class="linkbtn" id="os-cancel" hidden>Cancel</button>
           </div>
           <div class="complete" hidden>
             <div class="check" aria-hidden="true"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-16"/></svg></div>
             <h3>Recovery Complete</h3>
-            <p class="done-sub">Flipper One restarts into Flipper OS.</p>
+            <p class="done-sub" id="os-done-sub">Flipper OS is installed.</p>
+            <button class="next" id="os-reboot" hidden>Restart Flipper One</button>
             <button class="linkbtn" data-redo="2">Back</button>
+            <button class="linkbtn" id="os-forget" hidden>Remove the downloaded Flipper OS from this browser</button>
           </div>
         </section>
       </div>
