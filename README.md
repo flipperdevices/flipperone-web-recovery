@@ -78,13 +78,26 @@ The page's log is behind the list button in the footer.
 
 ## Publishing
 
-The repository is the site: GitHub Pages serves it from the root of `main` (Settings → Pages → Deploy from a branch → `main`, `/ (root)`), at https://flipperdevices.github.io/flipperone-web-recovery/. The page uses relative paths only, so it works from that subfolder. The page is meant as a standalone page linked from the docs, not embedded in an iframe: WebUSB in an iframe needs `allow="usb; serial"` from the embedding site.
+The repository is the site: GitHub Pages serves it from the root of `main` (Settings → Pages → Deploy from a branch → `main`, `/ (root)`), at https://flipperdevices.github.io/flipperone-web-recovery/. The page uses relative paths only, so it works from that subfolder.
+
+## Embedding it in another page
+
+```html
+<iframe src="https://flipperdevices.github.io/flipperone-web-recovery/"
+        allow="usb; serial; local-network; local-network-access"
+        onload="import('https://flipperdevices.github.io/flipperone-web-recovery/embed.js').then((m) => m.attach(this))"
+        style="width:100%;height:1000px;border:none"></iframe>
+```
+
+- **`allow`** is required: without it the browser blocks USB, the serial port and the installer's address inside an iframe. If the embedding page is itself in an iframe (JSFiddle, for example), that one needs it too.
+- **`onload`** lets the outer page dim the whole window and point the arrow at the browser's device chooser, which an iframe can't do outside its own box. Without it, the page only names the device to pick, inside the iframe.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `index.html`, `recovery.css`, `recovery.js` | The page: tabs, steps, firmware list, chooser overlay |
+| `index.html`, `recovery.css`, `recovery.js` | The page: tabs, steps, firmware list |
+| `embed.js` | The hint shown while the device chooser is open; pages that embed this one load it too |
 | `picoboot.js` | RP2350 PICOBOOT over WebUSB (erase, write, read back, reboot), UF2 parser, MCU USB IDs |
 | `rockusb.js` | Rockchip MaskROM over WebUSB: loader (LDR) parser and upload |
 | `sha256.js` | SHA-256 that takes its input in pieces, for checking the bundle as it downloads |

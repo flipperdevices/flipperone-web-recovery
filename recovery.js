@@ -1,6 +1,7 @@
 import { RockUsbDevice, parseBootFile } from './rockusb.js';
 import { PicobootDevice, MCU_BOOTLOADER, MCU_SERIAL, parseUF2 } from './picoboot.js';
 import { Sha256 } from './sha256.js';
+import { showChooserHint, hideChooserHint } from './embed.js';
 
 // Firmware index (update server). ?directory=<url> overrides it for testing.
 const DIRECTORY_URL = new URLSearchParams(location.search).get('directory')
@@ -84,16 +85,18 @@ function ui(prefix) {
   };
 }
 
+// In an iframe only the page around it can draw over the whole window; embed.js there says it does.
+let embedder = null; // { window, origin }
+addEventListener('message', (e) => {
+  if (window !== parent && e.source === parent && e.data?.f1rHost) embedder = { window: e.source, origin: e.origin };
+});
+
 // Dim the page and point at the browser's device chooser while it is open.
 async function withChooser(name, hint, fn) {
-  $('overlay-device').textContent = name;
-  $('overlay-hint').textContent = hint;
-  // Chrome sizes the chooser in screen points; outerWidth is in points and innerWidth in CSS px,
-  // so their ratio is the page zoom (off a little when a side panel is open).
-  const zoom = outerWidth / innerWidth;
-  $('overlay').style.setProperty('--u', `${zoom > 0.25 && zoom < 5 ? 1 / zoom : 1}px`);
-  $('overlay').hidden = false;
-  try { return await fn(); } finally { $('overlay').hidden = true; }
+  const tell = (msg) => embedder.window.postMessage({ f1rChooser: msg }, embedder.origin);
+  if (embedder) tell({ open: true, name, hint });
+  else showChooserHint(name, hint, { boxed: window !== parent });
+  try { return await fn(); } finally { if (embedder) tell({ open: false }); hideChooserHint(); }
 }
 const cancelled = (e) => e?.name === 'NotFoundError'; // chooser closed without a device
 
