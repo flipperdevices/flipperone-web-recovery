@@ -1,5 +1,5 @@
 import { RockUsbDevice, parseBootFile } from './rockusb.js';
-import { PicobootDevice, MCU_BOOTLOADERS, MCU_SERIAL, parseUF2 } from './picoboot.js';
+import { PicobootDevice, MCU_BOOTLOADER, MCU_SERIAL, parseUF2 } from './picoboot.js';
 import { Sha256 } from './sha256.js';
 
 // Firmware index (update server). ?directory=<url> overrides it for testing.
@@ -261,6 +261,7 @@ $('log-toggle').onclick = () => { $('log').hidden = !$('log').hidden; };
 const mcu = ui('mcu');
 const MCU_RECOVERY = 'mcu-recovery-uf2';
 const MCU_RECOVERY_FALLBACK = 'nightly';
+const MCU_TARGET = 'f2'; // the MCU firmware build for Flipper One
 
 $('mcu-connect').onclick = async () => {
   mcu.reset();
@@ -272,9 +273,9 @@ $('mcu-connect').onclick = async () => {
     const override = new URLSearchParams(location.search).get('mcu');
     if (!override) await requireRelease('restore the MCU');
     const usb = await withChooser('Flipper One MCU Bootloader', '', () =>
-      navigator.usb.requestDevice({ filters: MCU_BOOTLOADERS.map(({ vendorId, productId }) => ({ vendorId, productId })) }));
+      navigator.usb.requestDevice({ filters: [MCU_BOOTLOADER] }));
     dev = new PicobootDevice(usb);
-    log(`MCU bootloader: ${usb.productName || 'RP2350'} ${usb.vendorId.toString(16)}:${usb.productId.toString(16)}, rev. ${dev.revision}, firmware target ${dev.target}`);
+    log(`MCU bootloader: ${usb.productName || 'Flipper One MCU Bootloader'} ${usb.vendorId.toString(16)}:${usb.productId.toString(16)}, firmware target ${MCU_TARGET}`);
     await dev.open();
 
     // The recovery UF2 holds the partition table and the firmware at absolute flash addresses,
@@ -283,11 +284,11 @@ $('mcu-connect').onclick = async () => {
     if (override) { file = { url: new URL(override, location.href).href }; fwName = file.url.split('/').pop(); }
     else {
       // The selected channel's recovery image, else the newest nightly one (not every channel has it).
-      let from = { file: release.files.find((x) => x.type === MCU_RECOVERY && x.target === dev.target), version: release.version };
+      let from = { file: release.files.find((x) => x.type === MCU_RECOVERY && x.target === MCU_TARGET), version: release.version };
       let channel = release.channel.id;
       if (!from.file) {
-        try { from = await findAvailable(MCU_RECOVERY_FALLBACK, MCU_RECOVERY, dev.target); } catch {
-          throw new Error(`No firmware channel has an MCU recovery image for ${dev.target} yet, so nothing was written.`);
+        try { from = await findAvailable(MCU_RECOVERY_FALLBACK, MCU_RECOVERY, MCU_TARGET); } catch {
+          throw new Error(`No firmware channel has an MCU recovery image for ${MCU_TARGET} yet, so nothing was written.`);
         }
         channel = MCU_RECOVERY_FALLBACK;
       }
@@ -313,7 +314,7 @@ $('mcu-connect').onclick = async () => {
     mcu.progress(1, 'Restarting the MCU…');
     await dev.reboot();
     log('MCU firmware written and verified, MCU restarting', 'ok');
-    $('mcu-done-sub').textContent = `Firmware ${fwName} (${dev.target}) written and verified.${fullErase ? ' All flash was erased first, so the MCU starts with factory settings.' : ''}`;
+    $('mcu-done-sub').textContent = `Firmware ${fwName} (${MCU_TARGET}) written and verified.${fullErase ? ' All flash was erased first, so the MCU starts with factory settings.' : ''}`;
     setDone(0, true);
     mcu.reset();
   } catch (e) {

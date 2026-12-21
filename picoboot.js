@@ -1,12 +1,9 @@
 // PICOBOOT (RP2350 boot ROM USB vendor interface) over WebUSB, plus a UF2 parser.
 // Reference: RP2350 datasheet §5.6 "USB PICOBOOT interface", picotool.
 
-export const MCU_BOOTLOADERS = [
-  // Rev. 2.F0B1C2: boot ROM white-labelled through OTP (mcu-firmware furi_hal_otp.c)
-  { vendorId: 0x37c1, productId: 0xf102, target: 'f2', revision: '2.F0B1C2' },
-  // Rev. F0B0C1: stock RP2350 boot ROM
-  { vendorId: 0x2e8a, productId: 0x000f, target: 'f1', revision: 'F0B0C1' },
-];
+// "Flipper One MCU Bootloader": the boot ROM's USB IDs, written to the MCU's OTP at the factory
+// (mcu-firmware furi_hal_otp.c).
+export const MCU_BOOTLOADER = { vendorId: 0x37c1, productId: 0xf102 };
 // MCU firmware's CDC serial port (mcu-firmware lib/tusb/usb_descriptors.c)
 export const MCU_SERIAL = { usbVendorId: 0x37c1, usbProductId: 0xf101 };
 
@@ -41,9 +38,6 @@ export class PicobootDevice {
   constructor(usb) {
     this.dev = usb;
     this.token = 1;
-    const id = MCU_BOOTLOADERS.find((b) => b.vendorId === usb.vendorId && b.productId === usb.productId);
-    this.target = id?.target;
-    this.revision = id?.revision;
   }
 
   async open() {

@@ -6,7 +6,7 @@ The page is a widget with three tabs. Every tab says how to put the device into 
 
 | Step | What it does | Device it looks for |
 |---|---|---|
-| 1. MCU Recovery | Writes the MCU recovery UF2 (partition table and firmware) through the boot ROM's PICOBOOT interface, erasing only the flash it writes to. **Erase MCU flash before writing**, under Connect, erases all of it first, settings included. It then verifies the write and restarts the MCU. | Flipper One MCU Bootloader `37c1:f102` (rev. F0B1C2, target `f2`), or RP2350 `2e8a:000f` (F0B0C1 prototype, target `f1`) |
+| 1. MCU Recovery | Writes the MCU recovery UF2 (partition table and firmware) through the boot ROM's PICOBOOT interface, erasing only the flash it writes to. **Erase MCU flash before writing**, under Connect, erases all of it first, settings included. It then verifies the write and restarts the MCU. | Flipper One MCU Bootloader `37c1:f102`, IDs written to every MCU at the factory |
 | 2. MaskROM Loader | Uploads `installer-falcon-loader.bin` into the RK3576's RAM through MaskROM and starts the Flipper OS installer. Nothing is written to storage. | Rockchip MaskROM `2207:350e` |
 | 3. Flipper OS Flasher | Downloads the Flipper OS bundle and finds the installer's web API at http://192.168.241.1. When both are ready, **Install Flipper OS** sends the bundle to the installer, which writes it to the UFS storage, and the page shows its progress and log. | none (the installer is a USB network adapter, `37c1:f121`) |
 
@@ -25,7 +25,7 @@ https://update.flipper.net.flipp.dev/flipper-one/directory.json
 Files are downloaded from `cdn-update.flipper.net.flipp.dev`. When the directory gives a SHA-256 for a file, the page checks it.
 
 - **Channel:** `release` by default. The **Update channel** dropdown above step 1's Connect button lists the channels in the firmware list, and the choice is remembered in the browser (`localStorage` key `f1r-channel`).
-- **MCU recovery image (step 1):** type `mcu-recovery-uf2` for the device's target (`f1` or `f2`). It comes from the selected channel. If that channel doesn't have one, it comes from the newest `nightly` build that does. As of December 2026 `release-candidate` and `nightly` have it, and `release` doesn't. The page refuses any UF2 without a partition table: a plain firmware UF2 written at the start of flash overwrites the partition table, and the MCU then doesn't start.
+- **MCU recovery image (step 1):** type `mcu-recovery-uf2`, target `f2`. It comes from the selected channel. If that channel doesn't have one, it comes from the newest `nightly` build that does. The page refuses any UF2 without a partition table: a plain firmware UF2 written at the start of flash overwrites the partition table, and the MCU then doesn't start.
 - **Installer (step 2):** type `installer-loader`, target `flipper-one`, always from the `nightly` channel, whatever channel is selected. It uses the newest nightly build whose file is still on the server, and skips pruned builds.
 - **Bundle (step 3):** type `bundle-archive` from the selected channel.
 
